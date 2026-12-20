@@ -238,6 +238,7 @@ function legComplete() {
 }
 
 function dropParcel() {
+  // F key: release one parcel; it keeps some forward speed under canopy.
   if (S.screen !== 'play') return;
   if (S.parcels <= 0) { say('Parcel bay empty — deliver one to restock.', 1.8); return; }
   S.parcels--; S.parcelsDropped++;
@@ -256,6 +257,7 @@ function landParcel(e) {
   }
   if (best && bestD <= 30) {
     best.done = true; S.parcelsDelivered++;
+    S.combo++; S.bestCombo = Math.max(S.bestCombo, S.combo);
     const pts = bestD <= 13 ? 450 : 300;
     S.score += pts; S.parcels = Math.min(5, S.parcels + 1); S.timeLeft += 3;
     AudioFX.chime(3);
