@@ -79,7 +79,10 @@ function resetRun(difficulty) {
   S.leg = 1; S.score = 0; S.hull = 100; S.boost = 60; S.combo = 0; S.bestCombo = 0;
   S.ringsHit = 0; S.ringsTotal = 0; S.landings = 0;
   S.parcels = 3; S.parcelsDropped = 0; S.parcelsDelivered = 0; S.bullseyes = 0;
-  earned.clear(); toastQueue = []; toastT = 0; seedEmbers(); S.elapsed = 0; S.distance = 0;
+  earned.clear(); toastQueue = []; toastT = 0; seedEmbers();
+  logbook.length = 0;
+  scoreParts.gates = 0; scoreParts.mail = 0;
+  scoreParts.pickups = 0; scoreParts.landings = 0; S.elapsed = 0; S.distance = 0;
   S.flash = 0; S.shake = 0; S.invuln = 0; S.courseRng = mulberry(SEED * 7919 + difficulty * 131);
   P.x = 0; P.y = 62; P.vx = 0; P.vy = 0; P.bank = 0; P.pitch = 0;
   P.speed = 128; P.throttle = 0.55; P.heading = 42;
@@ -201,6 +204,7 @@ function burst(x, y, color, n = 16, spread = 26) {
 function damage(amount, why) {
   if (S.invuln > 0) return;
   S.hull -= amount; S.invuln = 1.1; S.flash = 1; S.shake = 1; S.combo = 0;
+  logEvent('damage', why);
   AudioFX.thud(); say(why, 2.2);
   burst(P.x, P.y, '#ff8a5c', 20, 34);
   if (S.hull <= 0) gameOver('hull');
@@ -229,7 +233,9 @@ function gameOver(cause) {
 function legComplete() {
   S.landings++;
   const bonus = 400 + Math.round(S.timeLeft) * 6 + Math.round(S.hull) * 2;
-  S.score += bonus; S.hull = Math.min(100, S.hull + 18); S.boost = 100;
+  addScore('landings', bonus);
+  logEvent('landing', `Leg ${S.leg} touchdown, bonus ${bonus}`);
+  S.hull = Math.min(100, S.hull + 18); S.boost = 100;
   S.parcels = Math.min(5, S.parcels + 2);
   S.legClearT = 2.6; AudioFX.fanfare();
   say(`Touchdown! Leg ${S.leg} clear — bonus ${bonus}. Refuelled, patched, rolling again…`, 3.4);
@@ -352,7 +358,9 @@ function landParcel(e) {
     S.combo++; S.bestCombo = Math.max(S.bestCombo, S.combo);
     const pts = bestD <= 13 ? 450 : 300;
     if (bestD <= 13) S.bullseyes++;
-    S.score += pts; S.parcels = Math.min(5, S.parcels + 1); S.timeLeft += 3;
+    addScore('mail', pts);
+    logEvent('mail', `Parcel delivered +${pts}`);
+    S.parcels = Math.min(5, S.parcels + 1); S.timeLeft += 3;
     AudioFX.chime(3);
     say(bestD <= 13 ? `Bullseye delivery! +${pts}` : `Mail delivered! +${pts}`, 2.0);
     burst(best.x, 10, '#ffd166', 30, 40);
@@ -445,7 +453,9 @@ function update(dt) {
         S.combo++; S.bestCombo = Math.max(S.bestCombo, S.combo);
         S.ringsHit++; S.legRings++;
         const pts = 100 + S.combo * 25 + (Math.hypot(dx, dy) < 6 ? 50 : 0);
-        S.score += pts; S.boost = Math.min(100, S.boost + 16);
+        addScore('gates', pts);
+        logEvent('gate', `Gate ${S.legRings}/${RINGS_PER_LEG} +${pts}`);
+        S.boost = Math.min(100, S.boost + 16);
         S.timeLeft += 2.5;
         AudioFX.chime(S.combo);
         say(Math.hypot(dx, dy) < 6 ? `Dead centre! +${pts}` : `Gate ${S.legRings}/${RINGS_PER_LEG}  +${pts}  combo ×${S.combo}`, 1.7);
@@ -470,7 +480,7 @@ function update(dt) {
     } else if (e.kind === 'star' || e.kind === 'fuel') {
       if (Math.hypot(dx, dy) <= 15) {
         e.done = true;
-        if (e.kind === 'star') { S.score += 150; say('Golden star +150', 1.4); burst(e.x, e.y, '#ffe29a', 18, 30); }
+        if (e.kind === 'star') { addScore('pickups', 150); say('Golden star +150', 1.4); burst(e.x, e.y, '#ffe29a', 18, 30); }
         else { S.boost = 100; S.timeLeft += 5; say('Fuel drum — boost full, +5s', 1.6); burst(e.x, e.y, '#8ef0c1', 18, 30); }
         AudioFX.tone(1180, 0.18, 'sine', 0.12);
       }
@@ -1096,6 +1106,113 @@ function drawMinimap() {
   text('▲ you', px, my + mh - 9, 9.5, '#9fc6d6', 'center', 700);
 }
 
+// ---------- flight logbook (L): the mail run, written down ----------
+// Every notable event of the run is timestamped into a logbook the pilot
+// can open mid-flight with L. It doubles as the debrief: gate splits,
+// parcel outcomes, damage and landings, in the order they happened.
+const logbook = [];
+let logOpen = false;
+function logEvent(kind, detail) {
+  const t = Math.max(0, Math.floor(S.elapsed));
+  const stamp = `${String(Math.floor(t / 60)).padStart(2, '0')}:` +
+                `${String(t % 60).padStart(2, '0')}`;
+  logbook.push({ stamp, kind, detail });
+  if (logbook.length > 60) logbook.shift();
+}
+const LOG_ICONS = {
+  gate: '◎', mail: '✉', miss: '○', damage: '⚠',
+  landing: '🛬', leg: '✦', note: '·',
+};
+function drawLogbook() {
+  if (!logOpen) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,14,34,0.55)';
+  ctx.fillRect(0, 0, W, H);
+  const bw = Math.min(560, W - 48);
+  const rows = logbook.slice(-16);
+  const bh = 108 + Math.max(rows.length, 1) * 27;
+  const bx = V.cx - bw / 2, by = H / 2 - bh / 2;
+  rr(bx, by, bw, bh, 18, 'rgba(34,26,58,0.94)');
+  ctx.strokeStyle = 'rgba(255,214,150,0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 18); ctx.stroke();
+  text('FLIGHT LOGBOOK', V.cx, by + 34, 19, '#ffd166', 'center', 800);
+  text(`Leg ${S.leg} · score ${S.score} · gates ${S.ringsHit}/${S.ringsTotal}` +
+       ` · mail ${S.parcelsDelivered}/${S.parcelsDropped}`,
+       V.cx, by + 60, 13, '#bfe0ec', 'center', 700);
+  if (!rows.length) {
+    text('Nothing logged yet — thread a gate or drop a parcel.',
+         V.cx, by + 96, 14, '#fff6e3', 'center', 600);
+  }
+  rows.forEach((row, i) => {
+    const y = by + 94 + i * 27;
+    text(row.stamp, bx + 74, y, 13, '#9fc6d6', 'right', 700);
+    text(LOG_ICONS[row.kind] || '·', bx + 96, y, 14, '#ffb340', 'center', 800);
+    text(row.detail, bx + 116, y, 14, '#fff6e3', 'left', 600);
+  });
+  text('L closes the logbook', V.cx, by + bh - 18, 11.5, '#9fc6d6',
+       'center', 700);
+  ctx.restore();
+}
+
+// ---------- score breakdown: where the points came from ----------
+// Tracked separately from the headline score so the debrief can show the
+// shape of a run: gates reward precision, mail rewards aim, landings
+// reward bringing the old girl home in one piece.
+const scoreParts = { gates: 0, mail: 0, pickups: 0, landings: 0 };
+function addScore(part, pts) {
+  S.score += pts;
+  if (part in scoreParts) scoreParts[part] += pts;
+}
+function scoreSummaryLines() {
+  const total = Math.max(1, S.score);
+  const pct = (v) => `${Math.round((v / total) * 100)}%`;
+  return [
+    `Gates ${scoreParts.gates} (${pct(scoreParts.gates)})`,
+    `Mail ${scoreParts.mail} (${pct(scoreParts.mail)})`,
+    `Pickups ${scoreParts.pickups} (${pct(scoreParts.pickups)})`,
+    `Landings ${scoreParts.landings} (${pct(scoreParts.landings)})`,
+  ];
+}
+
+// ---------- route briefing: what the next minute holds ----------
+// A one-line forecast under the compass, recomputed from the course
+// ahead: nearest gate, nearest beacon, nearest hazard. It teaches new
+// pilots to look ahead instead of chasing the pointer.
+function routeBriefing() {
+  let gate = null, beacon = null, hazard = null;
+  for (const e of S.entities) {
+    if (e.done || e.z < 0) continue;
+    if (e.kind === 'ring' && (!gate || e.z < gate.z)) gate = e;
+    if (e.kind === 'beacon' && (!beacon || e.z < beacon.z)) beacon = e;
+    if (['storm', 'balloon', 'tower', 'birds'].includes(e.kind) &&
+        (!hazard || e.z < hazard.z)) hazard = e;
+  }
+  const parts = [];
+  if (S.phase === 'landing') parts.push('runway ahead — slow and sink');
+  else if (gate) parts.push(`gate ${Math.round(gate.z * 3.2)} m`);
+  if (beacon && S.parcels > 0) {
+    parts.push(`beacon ${Math.round(beacon.z * 3.2)} m — F to drop`);
+  }
+  if (hazard && hazard.z < 700) {
+    const names = { storm: 'ash storm', balloon: 'balloon',
+                    tower: 'tower', birds: 'bird flock' };
+    parts.push(`${names[hazard.kind]} ${Math.round(hazard.z * 3.2)} m`);
+  }
+  return parts.join('  ·  ');
+}
+function drawBriefing() {
+  if (S.screen !== 'play') return;
+  const line = routeBriefing();
+  if (!line) return;
+  ctx.save();
+  ctx.font = '700 13px "Avenir Next","Segoe UI",system-ui,sans-serif';
+  const wdt = ctx.measureText(line).width + 36;
+  rr(V.cx - wdt / 2, H - 44, wdt, 30, 15, 'rgba(16,20,44,0.6)');
+  text(line, V.cx, H - 28, 13, '#ffe9c4', 'center', 700);
+  ctx.restore();
+}
+
 // ---------- help overlay (H): controls without leaving the flight ----------
 let helpOpen = false;
 const HELP_ROWS = [
@@ -1108,6 +1225,7 @@ const HELP_ROWS = [
   ['P', 'pause'],
   ['M', 'sound on / off'],
   ['H', 'this help'],
+  ['L', 'flight logbook'],
   ['Enter', 'start / restart'],
 ];
 function drawHelp() {
@@ -1252,8 +1370,10 @@ function draw() {
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawHUD();
   drawMinimap();
+  drawBriefing();
   drawToasts();
   drawHelp();
+  drawLogbook();
 }
 
 // ---------- input ----------
@@ -1291,6 +1411,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.code === 'KeyC') { S.cockpit = !S.cockpit; say(S.cockpit ? 'Cockpit view' : 'Chase view', 1.2); }
   if (ev.code === 'KeyF') dropParcel();
   if (ev.code === 'KeyH') helpOpen = !helpOpen;
+  if (ev.code === 'KeyL') logOpen = !logOpen;
 });
 window.addEventListener('keyup', (ev) => { if (KEYMAP[ev.code]) input[KEYMAP[ev.code]] = 0; });
 function pointerSteer(ev) {
