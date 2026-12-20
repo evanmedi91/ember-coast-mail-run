@@ -57,7 +57,7 @@ const S = {
   leg: 1, score: 0, best: Number(localStorage.getItem('ember-mail-best') || 0),
   hull: 100, boost: 60, combo: 0, bestCombo: 0,
   ringsHit: 0, ringsTotal: 0, legRings: 0, landings: 0,
-  parcels: 3, parcelsDropped: 0, parcelsDelivered: 0,
+  parcels: 3, parcelsDropped: 0, parcelsDelivered: 0, bullseyes: 0,
   timeLeft: 82, elapsed: 0, distance: 0,
   phase: 'rings',            // rings | landing
   message: '', messageT: 0, flash: 0, shake: 0, invuln: 0,
@@ -78,7 +78,8 @@ function resetRun(difficulty) {
   S.difficulty = difficulty;
   S.leg = 1; S.score = 0; S.hull = 100; S.boost = 60; S.combo = 0; S.bestCombo = 0;
   S.ringsHit = 0; S.ringsTotal = 0; S.landings = 0;
-  S.parcels = 3; S.parcelsDropped = 0; S.parcelsDelivered = 0; S.elapsed = 0; S.distance = 0;
+  S.parcels = 3; S.parcelsDropped = 0; S.parcelsDelivered = 0; S.bullseyes = 0;
+  earned.clear(); toastQueue = []; toastT = 0; seedEmbers(); S.elapsed = 0; S.distance = 0;
   S.flash = 0; S.shake = 0; S.invuln = 0; S.courseRng = mulberry(SEED * 7919 + difficulty * 131);
   P.x = 0; P.y = 62; P.vx = 0; P.vy = 0; P.bank = 0; P.pitch = 0;
   P.speed = 128; P.throttle = 0.55; P.heading = 42;
@@ -237,6 +238,97 @@ function legComplete() {
   P.y = Math.max(P.y, 44); P.x *= 0.4;
 }
 
+// ---------- ember ambience: drifting sparks off the volcanic coast ----------
+// A purely cosmetic particle layer, separate from gameplay particles: warm
+// sparks rise from the shore fields, drift with the wind, and fade out.
+// They are seeded once, recycled forever, and never affect scoring.
+const embers = [];
+function seedEmbers() {
+  embers.length = 0;
+  for (let i = 0; i < 90; i++) {
+    embers.push({
+      x: (Math.random() - 0.5) * 340,
+      y: Math.random() * 90,
+      z: Math.random() * 1600,
+      rise: 2.5 + Math.random() * 5,
+      sway: Math.random() * Math.PI * 2,
+      size: 0.8 + Math.random() * 1.7,
+    });
+  }
+}
+seedEmbers();
+function updateEmbers(dt, dz) {
+  for (const e of embers) {
+    e.z -= dz * 0.96;
+    e.y += e.rise * dt;
+    e.sway += dt * 1.7;
+    e.x += Math.sin(e.sway) * dt * 3 + S.wind * dt * 0.35;
+    if (e.z < -30 || e.y > 150) {
+      e.z = 1500 + Math.random() * 300;
+      e.y = Math.random() * 26;
+      e.x = (Math.random() - 0.5) * 340;
+    }
+  }
+}
+function drawEmbers() {
+  ctx.save();
+  for (const e of embers) {
+    if (e.z < 24) continue;
+    const p = project(e.x, e.y, e.z);
+    if (p.x < -20 || p.x > W + 20 || p.y < -20 || p.y > H + 20) continue;
+    const flicker = 0.55 + 0.45 * Math.sin(S.elapsed * 6 + e.sway * 3);
+    const r = Math.max(0.7, e.size * p.k * 0.5);
+    ctx.globalAlpha = 0.5 * flicker;
+    ellipse(p.x, p.y, r * 2.4, r * 2.4, 'rgba(255,138,60,0.35)');
+    ctx.globalAlpha = 0.9 * flicker;
+    ellipse(p.x, p.y, r, r, '#ffb340');
+  }
+  ctx.restore();
+}
+
+// ---------- achievements: small toasts for mail-run milestones ----------
+// Each achievement fires once per run, queues a toast under the compass,
+// and is listed on the flight-over card. They reward the parcel game and
+// clean flying, not just gate threading.
+const ACHIEVEMENTS = [
+  { id: 'first-mail', label: 'First delivery', test: () => S.parcelsDelivered >= 1 },
+  { id: 'bullseye', label: 'Bullseye postman', test: () => S.bullseyes >= 1 },
+  { id: 'combo-5', label: 'Combo ×5', test: () => S.bestCombo >= 5 },
+  { id: 'clean-leg', label: 'Clean leg, hull intact', test: () => S.landings >= 1 && S.hull >= 99 },
+  { id: 'three-legs', label: 'Three legs before dark', test: () => S.landings >= 3 },
+  { id: 'mail-5', label: 'Five parcels home', test: () => S.parcelsDelivered >= 5 },
+];
+const earned = new Set();
+let toastQueue = [];
+let toastT = 0;
+function checkAchievements() {
+  for (const a of ACHIEVEMENTS) {
+    if (!earned.has(a.id) && a.test()) {
+      earned.add(a.id);
+      toastQueue.push(a.label);
+      AudioFX.tone(880, 0.16, 'triangle', 0.12);
+      AudioFX.tone(1320, 0.22, 'triangle', 0.1);
+    }
+  }
+}
+function drawToasts() {
+  if (toastT > 0) toastT -= 1 / 60;
+  if (toastT <= 0 && toastQueue.length) toastT = 3.2;
+  if (toastT <= 0 || !toastQueue.length) return;
+  const label = toastQueue[0];
+  if (toastT <= 1 / 60) toastQueue.shift();
+  const alpha = clamp(Math.min(toastT, 3.2 - toastT + 0.4), 0, 1);
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const wdt = 252;
+  rr(V.cx - wdt / 2, 104, wdt, 40, 20, 'rgba(34,26,58,0.82)');
+  ctx.strokeStyle = 'rgba(255,209,102,0.8)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.roundRect(V.cx - wdt / 2, 104, wdt, 40, 20); ctx.stroke();
+  text('✦ ' + label, V.cx, 125, 15.5, '#ffd166', 'center', 800);
+  ctx.restore();
+}
+
 function dropParcel() {
   // F key: release one parcel; it keeps some forward speed under canopy.
   if (S.screen !== 'play') return;
@@ -259,6 +351,7 @@ function landParcel(e) {
     best.done = true; S.parcelsDelivered++;
     S.combo++; S.bestCombo = Math.max(S.bestCombo, S.combo);
     const pts = bestD <= 13 ? 450 : 300;
+    if (bestD <= 13) S.bullseyes++;
     S.score += pts; S.parcels = Math.min(5, S.parcels + 1); S.timeLeft += 3;
     AudioFX.chime(3);
     say(bestD <= 13 ? `Bullseye delivery! +${pts}` : `Mail delivered! +${pts}`, 2.0);
@@ -413,6 +506,8 @@ function update(dt) {
   }
   for (const p of S.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.z -= dz * 0.55; p.life -= dt; }
   S.particles = S.particles.filter(p => p.life > 0 && p.z > -80);
+  updateEmbers(dt, dz);
+  checkAchievements();
   AudioFX.update();
 }
 
@@ -930,6 +1025,113 @@ function bar(x, y, w, frac, color, label) {
   if (frac > 0) rr(x + 2, y + 2, Math.max(8, (w - 4) * clamp(frac, 0, 1)), 9, 4.5, color);
   text(label, x + w + 10, y + 7, 12.5, '#eaf6fb', 'left', 700);
 }
+// ---------- minimap: a little radar of the coast ahead ----------
+// The plane sits at the bottom centre; gates are gold rings, beacons are
+// lighthouse dots with a target ring, hazards are red, the runway is a
+// green strip. Range is about 1,600 world units ahead, compressed with a
+// square-root scale so near objects stay readable.
+function drawMinimap() {
+  if (S.screen !== 'play' && S.screen !== 'pause') return;
+  const mw = 148, mh = 196;
+  const mx = W - 18 - mw, my = 118;
+  rr(mx, my, mw, mh, 14, 'rgba(16,20,44,0.66)');
+  ctx.strokeStyle = 'rgba(255,214,150,0.4)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.roundRect(mx, my, mw, mh, 14); ctx.stroke();
+  text('COAST RADAR', mx + mw / 2, my + 15, 10.5, '#ffb340', 'center', 800);
+  const px = mx + mw / 2, py = my + mh - 26;
+  const scaleX = (mw / 2 - 12) / 92;
+  const scaleZ = (mh - 58) / Math.sqrt(1600);
+  // range rings
+  ctx.strokeStyle = 'rgba(160,200,230,0.22)';
+  ctx.lineWidth = 1;
+  for (const rz of [300, 700, 1200]) {
+    const ry = Math.sqrt(rz) * scaleZ;
+    ctx.beginPath();
+    ctx.ellipse(px, py, mw / 2 - 12, ry, 0, Math.PI, Math.PI * 2);
+    ctx.stroke();
+  }
+  const plot = (e) => ({
+    x: px + clamp(e.x - P.x * 0.35, -92, 92) * scaleX,
+    y: py - Math.sqrt(clamp(e.z, 0, 1600)) * scaleZ,
+  });
+  for (const e of S.entities) {
+    if (e.done || e.z < 0 || e.z > 1600) continue;
+    const q = plot(e);
+    if (e.kind === 'ring') {
+      const isNext = e === nextRing();
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, isNext ? 6 : 4, 0, Math.PI * 2);
+      ctx.strokeStyle = isNext ? '#ffb340' : 'rgba(120,215,240,0.85)';
+      ctx.lineWidth = isNext ? 2.4 : 1.6;
+      ctx.stroke();
+    } else if (e.kind === 'beacon') {
+      ctx.beginPath();
+      ctx.arc(q.x, q.y, 7, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,209,102,0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ellipse(q.x, q.y, 2.6, 2.6, '#ffe97a');
+      if (Math.sin(S.elapsed * 4 + e.seed) > 0.4) {
+        ellipse(q.x, q.y, 4.6, 4.6, 'rgba(255,233,122,0.35)');
+      }
+    } else if (e.kind === 'runway') {
+      rr(q.x - 5, q.y - 16, 10, 26, 3, '#2effa1');
+      text('RWY', q.x, q.y + 16, 8.5, '#2effa1', 'center', 800);
+    } else if (e.kind === 'parcel') {
+      ellipse(q.x, q.y, 3, 3, '#ff8a5c');
+    } else if (e.kind === 'star' || e.kind === 'fuel') {
+      ellipse(q.x, q.y, 2.2, 2.2, e.kind === 'star' ? '#ffd166' : '#2effa1');
+    } else if (e.kind !== 'cloud') {
+      ellipse(q.x, q.y, 3.2, 3.2, 'rgba(255,90,78,0.9)');
+    }
+  }
+  // the plane, a little teal arrow banked with the aircraft
+  ctx.save();
+  ctx.translate(px + clamp(P.x * 0.35, -30, 30) * scaleX, py);
+  ctx.rotate(P.bank * 0.5);
+  poly([{ x: 0, y: -9 }, { x: 7, y: 7 }, { x: 0, y: 3.4 }, { x: -7, y: 7 }],
+       '#14a08e');
+  ctx.restore();
+  text('▲ you', px, my + mh - 9, 9.5, '#9fc6d6', 'center', 700);
+}
+
+// ---------- help overlay (H): controls without leaving the flight ----------
+let helpOpen = false;
+const HELP_ROWS = [
+  ['← → ↑ ↓ / WASD', 'steer, climb and sink'],
+  ['F', 'drop a parcel onto a lighthouse beacon'],
+  ['Shift / Ctrl', 'throttle up / down'],
+  ['Space', 'boost while the meter lasts'],
+  ['Mouse / drag', 'steer toward the pointer'],
+  ['C', 'chase / cockpit view'],
+  ['P', 'pause'],
+  ['M', 'sound on / off'],
+  ['H', 'this help'],
+  ['Enter', 'start / restart'],
+];
+function drawHelp() {
+  if (!helpOpen) return;
+  ctx.save();
+  ctx.fillStyle = 'rgba(10,14,34,0.55)';
+  ctx.fillRect(0, 0, W, H);
+  const bw = Math.min(520, W - 48), bh = 92 + HELP_ROWS.length * 30;
+  const bx = V.cx - bw / 2, by = H / 2 - bh / 2;
+  rr(bx, by, bw, bh, 18, 'rgba(34,26,58,0.94)');
+  ctx.strokeStyle = 'rgba(255,214,150,0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.roundRect(bx, by, bw, bh, 18); ctx.stroke();
+  text('EMBER COAST MAIL RUN', V.cx, by + 34, 19, '#ffd166', 'center', 800);
+  text('Thread the gates · drop the mail · land before dark',
+       V.cx, by + 60, 13, '#bfe0ec', 'center', 700);
+  HELP_ROWS.forEach(([key, what], i) => {
+    const y = by + 94 + i * 30;
+    text(key, bx + 196, y, 14, '#ffb340', 'right', 800);
+    text(what, bx + 212, y, 14, '#fff6e3', 'left', 600);
+  });
+  ctx.restore();
+}
+
 function drawHUD() {
   if (S.screen === 'title') return;
   const pad = 18;
@@ -1040,7 +1242,7 @@ function draw() {
   if (S.shake > 0) {
     ctx.translate((Math.random() - 0.5) * 13 * S.shake, (Math.random() - 0.5) * 11 * S.shake);
   }
-  drawSky(); drawTerrain(); drawEntities();
+  drawSky(); drawTerrain(); drawEntities(); drawEmbers();
   if (S.cockpit) drawCockpit(); else drawPlane();
   // vignette + damage flash
   const vg = ctx.createRadialGradient(V.cx, H / 2, Math.min(W, H) * 0.42, V.cx, H / 2, Math.max(W, H) * 0.78);
@@ -1049,6 +1251,9 @@ function draw() {
   if (S.flash > 0) { ctx.fillStyle = `rgba(255,60,40,${S.flash * 0.22})`; ctx.fillRect(-20, -20, W + 40, H + 40); }
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   drawHUD();
+  drawMinimap();
+  drawToasts();
+  drawHelp();
 }
 
 // ---------- input ----------
@@ -1085,6 +1290,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.code === 'KeyM') { S.muted = !S.muted; say(S.muted ? 'Sound off' : 'Sound on', 1.2); }
   if (ev.code === 'KeyC') { S.cockpit = !S.cockpit; say(S.cockpit ? 'Cockpit view' : 'Chase view', 1.2); }
   if (ev.code === 'KeyF') dropParcel();
+  if (ev.code === 'KeyH') helpOpen = !helpOpen;
 });
 window.addEventListener('keyup', (ev) => { if (KEYMAP[ev.code]) input[KEYMAP[ev.code]] = 0; });
 function pointerSteer(ev) {
