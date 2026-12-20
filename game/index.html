@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ember Coast Mail Run — a dusk mail-plane flight game</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<canvas id="game" aria-label="Ember Coast Mail Run: pilot a mail plane along a volcanic coast at dusk, thread the glowing gates, drop parcels onto lighthouse beacons, dodge storm cells and land on the runway to finish each leg"></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+
+<section id="panel" aria-label="Game menu">
+  <div class="card">
+    <p class="kicker">✉ DUSK MAIL SERVICE · VOLCANIC COAST</p>
+    <h1>Ember Coast<br>Mail Run</h1>
+    <p class="lede">The last mail plane on the ember coast: thread eight glowing
+      gates over the lava-lit shore, drop parcels onto the lighthouse beacons,
+      then bring her down on the strip before dark.</p>
+    <ul class="keys">
+      <li><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> or <kbd>W A S D</kbd> steer &amp; climb</li>
+      <li><kbd>F</kbd> drop a parcel (aim for the lighthouse beacon)</li>
+      <li><kbd>Shift</kbd> / <kbd>Ctrl</kbd> throttle up / down</li>
+      <li><kbd>Space</kbd> boost &nbsp;·&nbsp; mouse or drag also steers</li>
+      <li><kbd>P</kbd> pause &nbsp;·&nbsp; <kbd>M</kbd> sound &nbsp;·&nbsp; <kbd>C</kbd> cockpit view</li>
+    </ul>
+    <div class="row">
+      <button id="startBtn" type="button">Take off</button>
+      <label class="diff">Difficulty
+        <select id="difficulty">
+          <option value="0">Ember calm</option>
+          <option value="1" selected>Ash wind</option>
+          <option value="2">Eruption run</option>
+        </select>
+      </label>
+    </div>
+    <p class="fine" id="bestLine"></p>
+  </div>
+</section>
+
+<section id="endPanel" class="hidden" aria-label="Flight over">
+  <div class="card">
+    <p class="kicker" id="endKicker">FLIGHT OVER</p>
+    <h1 id="endTitle">Down in the shallows</h1>
+    <p class="lede" id="endText"></p>
+    <dl class="stats" id="endStats"></dl>
+    <div class="row">
+      <button id="againBtn" type="button">Fly again</button>
+      <button id="menuBtn" type="button" class="ghost">Hangar</button>
+    </div>
+  </div>
+</section>
+
+<div id="pauseTag" class="hidden">PAUSED — press P to resume</div>
+<script type="module" src="./src/game.js"></script>
+</body>
+</html>
