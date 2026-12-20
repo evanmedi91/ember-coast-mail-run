@@ -1213,6 +1213,36 @@ function drawBriefing() {
   ctx.restore();
 }
 
+// ---------- dusk forecast: a flavour line that tracks the light ----------
+// The clock is the real pressure of the run, so the forecast names the
+// stage of dusk the pilot is in and what it means for the mail. It sits
+// under the briefing line and changes colour as the light fails.
+function duskStage() {
+  const total = DIFFS[S.difficulty].time;
+  const frac = clamp(S.timeLeft / total, 0, 1);
+  if (frac > 0.66) return { label: 'Golden hour — plenty of light',
+                            color: '#ffd166' };
+  if (frac > 0.4) return { label: 'Sun on the volcano — keep moving',
+                           color: '#ffb340' };
+  if (frac > 0.18) return { label: 'Beacons lit — dusk is coming',
+                            color: '#ff8a5c' };
+  return { label: 'Last light — land the mail now', color: '#ff5a4e' };
+}
+function drawDuskForecast() {
+  if (S.screen !== 'play') return;
+  const stage = duskStage();
+  const wind = Math.abs(S.wind) < 1
+    ? 'wind calm'
+    : `wind ${S.wind > 0 ? '→' : '←'} ${Math.abs(Math.round(S.wind * 2))} kt`;
+  const line = `${stage.label}  ·  ${wind}  ·  parcels ${S.parcels}`;
+  ctx.save();
+  ctx.font = '700 12px "Avenir Next","Segoe UI",system-ui,sans-serif';
+  const wdt = ctx.measureText(line).width + 32;
+  rr(V.cx - wdt / 2, H - 78, wdt, 26, 13, 'rgba(16,20,44,0.5)');
+  text(line, V.cx, H - 64, 12, stage.color, 'center', 700);
+  ctx.restore();
+}
+
 // ---------- help overlay (H): controls without leaving the flight ----------
 let helpOpen = false;
 const HELP_ROWS = [
@@ -1371,6 +1401,7 @@ function draw() {
   drawHUD();
   drawMinimap();
   drawBriefing();
+  drawDuskForecast();
   drawToasts();
   drawHelp();
   drawLogbook();
